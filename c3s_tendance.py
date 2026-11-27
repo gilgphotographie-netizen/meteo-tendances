@@ -17,6 +17,7 @@ import glob
 import json
 import os
 import sys
+import time
 import traceback
 import zipfile
 
@@ -66,15 +67,20 @@ def systemes_valides(centre, annee, mois):
         return None   # None = on ne sait pas (on essaiera quand même) ; [] = rien de publié
 
 
-def telecharger(centre, systeme, annee, mois):
-    dossier = os.path.join(SORTIE, "brut", f"{centre}_{systeme}_{annee}{mois:02d}")
-    os.makedirs(dossier, exist_ok=True)
-    archive = os.path.join(dossier, "donnees.zip")
-    requete = {"originating_centre": centre, "system": str(systeme), "variable": VARIABLES,
-               "product_type": ["ensemble_mean"], "year": [str(annee)], "month": [f"{mois:02d}"],
-               "leadtime_month": MOIS_ECHEANCE, "data_format": "netcdf", "download_format": "zip",
-               "area": ZONE}
-    cdsapi.Client(url=URL, key=os.environ.get("CDSAPI_KEY"), quiet=True).retrieve(JEU, requete, archive)
+def requete(centre, systeme, annee, mois):
+    return {"originating_centre": centre, "system": str(systeme), "variable": VARIABLES,
+            "product_type": ["ensemble_mean"], "year": [str(annee)], "month": [f"{mois:02d}"],
+            "leadtime_month": MOIS_ECHEANCE, "data_format": "netcdf", "download_format": "zip",
+            "area": ZONE}
+
+
+def dossier_de(centre, systeme, annee, mois):
+    d = os.path.join(SORTIE, "brut", f"{centre}_{systeme}_{annee}{mois:02d}")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def deballer(dossier, archive):
     if zipfile.is_zipfile(archive):
         with zipfile.ZipFile(archive) as z:
             z.extractall(dossier)
@@ -86,6 +92,88 @@ def telecharger(centre, systeme, annee, mois):
     if not fichiers:
         raise RuntimeError("archive vide")
     return fichiers
+
+
+def telecharger(centre, systeme, annee, mois):
+    """Ancienne méthode, en secours : une demande à la fois (bloquante)."""
+    dossier = dossier_de(centre, systeme, annee, mois)
+    archive = os.path.join(dossier, "donnees.zip")
+    cdsapi.Client(url=URL, key=os.environ.get("CDSAPI_KEY"), quiet=True).retrieve(
+        JEU, requete(centre, systeme, annee, mois), archive)
+    return deballer(dossier, archive)
+
+
+def lire_modele(centre, systeme, annee, mois, fichiers):
+    ds = xr.merge([xr.open_dataset(f) for f in fichiers], compat="override")
+    t, p = champ(ds, ["t2a", "2m_temperature", "t2m"]), champ(ds, ["tpara", "precip", "tp"])
+    if t is None or p is None:
+        raise RuntimeError(f"variables introuvables : {list(ds.data_vars)}")
+    journal(f"  {centre} ok : {list(ds.data_vars)}, dimensions {dict(ds.sizes)}")
+    return {"centre": centre, "systeme": str(systeme), "annee": annee, "mois": mois,
+            "temp": ramener(t), "pluie": ramener(p)}
+
+
+def choisir(centre, aujourdhui):
+    """(système, année, mois) le plus récent publié pour ce centre, ou None."""
+    for annee, mois in departs_possibles(aujourdhui):
+        systemes = systemes_valides(centre, annee, mois)
+        if systemes == []:
+            journal(f"{centre} : rien de publié pour le départ {annee}-{mois:02d}")
+            continue
+        liste = systemes if systemes is not None else CANDIDATS.get(centre, [])
+        if liste:
+            return liste[0], annee, mois
+    return None
+
+
+def en_parallele(aujourdhui, delai_s):
+    """27/11/2026 : la 1re exécution attendait chaque centre l'un après l'autre (le DWD est resté 80 min dans la
+    file de Copernicus). Toutes les demandes partent maintenant ensemble ; on calcule avec celles arrivées avant
+    le délai, les autres sont annulées."""
+    from ecmwf.datastores import Client
+    c = Client(url=URL, key=os.environ.get("CDSAPI_KEY"))
+    attente = {}
+    for centre in CENTRES:
+        ch = choisir(centre, aujourdhui)
+        if not ch:
+            continue
+        s, a, m = ch
+        try:
+            attente[centre] = (c.submit(JEU, requete(centre, s, a, m)), s, a, m)
+            journal(f"{centre} système {s}, départ {a}-{m:02d} : demande envoyée")
+        except Exception as e:
+            journal(f"{centre} : envoi refusé ({e})")
+    resultats, fin = [], time.time() + delai_s
+    while attente and time.time() < fin:
+        time.sleep(20)
+        for centre in list(attente):
+            r, s, a, m = attente[centre]
+            try:
+                etat = str(r.status).lower()
+            except Exception as e:
+                etat = f"illisible ({e})"
+            if "success" in etat:
+                try:
+                    dossier = dossier_de(centre, s, a, m)
+                    archive = os.path.join(dossier, "donnees.zip")
+                    r.download(archive)
+                    resultats.append(lire_modele(centre, s, a, m, deballer(dossier, archive)))
+                except Exception as e:
+                    journal(f"  {centre} : lecture impossible ({e})")
+                    traceback.print_exc()
+                del attente[centre]
+            elif "fail" in etat or "reject" in etat or "dismiss" in etat:
+                journal(f"  {centre} : demande refusée par Copernicus ({etat})")
+                del attente[centre]
+        journal(f"  … {len(resultats)} modèle(s) reçu(s), {len(attente)} en attente "
+                f"({', '.join(attente) or 'aucun'}), {max(0, int(fin - time.time()))} s restantes")
+    for centre, (r, *_x) in attente.items():
+        journal(f"{centre} : trop lent, abandonné pour cette fois")
+        try:
+            r.delete()
+        except Exception:
+            pass
+    return resultats
 
 
 def champ(ds, mots):
@@ -129,32 +217,20 @@ def principal():
         journal("ERREUR : clé Copernicus absente (secret CDSAPI_KEY du projet).")
         sys.exit(1)
     aujourdhui = dt.date.today()
-    resultats = []   # [{centre, systeme, annee, mois, temp, pluie}] ; temp et pluie : DataArray (ech, lat, lon)
-    for centre in CENTRES:
-        fait = False
-        for annee, mois in departs_possibles(aujourdhui):
-            systemes = systemes_valides(centre, annee, mois)
-            if systemes == []:
-                journal(f"{centre} : rien de publié pour le départ {annee}-{mois:02d}")
+    delai = int(os.environ.get("DELAI_MINUTES", "40")) * 60
+    try:
+        resultats = en_parallele(aujourdhui, delai)   # [{centre, systeme, annee, mois, temp, pluie}]
+    except ImportError as e:
+        journal(f"envoi en parallèle impossible ({e}) : une demande à la fois")
+        resultats = []
+        for centre in CENTRES:
+            ch = choisir(centre, aujourdhui)
+            if not ch:
                 continue
-            for s in (systemes if systemes is not None else CANDIDATS.get(centre, [])):
-                try:
-                    journal(f"{centre} système {s}, départ {annee}-{mois:02d} : téléchargement…")
-                    fichiers = telecharger(centre, s, annee, mois)
-                    ds = xr.merge([xr.open_dataset(f) for f in fichiers], compat="override")
-                    t, p = champ(ds, ["t2a", "2m_temperature", "t2m"]), champ(ds, ["tpara", "precip", "tp"])
-                    if t is None or p is None:
-                        raise RuntimeError(f"variables introuvables : {list(ds.data_vars)}")
-                    resultats.append({"centre": centre, "systeme": str(s), "annee": annee, "mois": mois,
-                                      "temp": ramener(t), "pluie": ramener(p)})
-                    journal(f"  ok : {list(ds.data_vars)}, dimensions {dict(ds.sizes)}")
-                    fait = True
-                    break
-                except Exception as e:
-                    journal(f"  échec : {e}")
-                    traceback.print_exc()
-            if fait:
-                break
+            try:
+                resultats.append(lire_modele(centre, *ch, telecharger(centre, *ch)))
+            except Exception as e2:
+                journal(f"  {centre} : échec ({e2})")
     if not resultats:
         journal("ERREUR : aucun modèle n'a pu être lu.")
         sys.exit(1)
