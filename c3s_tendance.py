@@ -163,7 +163,15 @@ def en_parallele(aujourdhui, delai_s):
                     traceback.print_exc()
                 del attente[centre]
             elif "fail" in etat or "reject" in etat or "dismiss" in etat:
-                journal(f"  {centre} : demande refusée par Copernicus ({etat})")
+                journal(f"  {centre} : demande refusée par Copernicus ({etat}) - requête : {requete(centre, s, a, m)}")
+                try:
+                    r.get_results()
+                except Exception as e:
+                    journal(f"  {centre} : raison donnée par Copernicus : {str(e)[:1500]}")
+                try:
+                    journal(f"  {centre} : réponse brute : {str(r.json)[:1500]}")
+                except Exception as e:
+                    journal(f"  {centre} : réponse brute illisible ({e})")
                 del attente[centre]
         journal(f"  … {len(resultats)} modèle(s) reçu(s), {len(attente)} en attente "
                 f"({', '.join(attente) or 'aucun'}), {max(0, int(fin - time.time()))} s restantes")

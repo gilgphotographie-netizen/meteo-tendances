@@ -4,6 +4,10 @@ name: Tendance 2 mois (Copernicus)
 
 on:
   workflow_dispatch:
+    inputs:
+      delai:
+        description: "Minutes d'attente maximale des modèles (40 par défaut ; 3 pour un essai de diagnostic)"
+        default: "40"
 
 permissions:
   contents: read
@@ -23,7 +27,7 @@ jobs:
         env:
           CDSAPI_URL: https://cds.climate.copernicus.eu/api
           CDSAPI_KEY: ${{ secrets.CDSAPI_KEY }}
-          DELAI_MINUTES: "40"   # demandes envoyées ensemble ; au-delà, on calcule avec les modèles arrivés
+          DELAI_MINUTES: ${{ inputs.delai || '40' }}   # demandes envoyées ensemble ; au-delà, on calcule avec les modèles arrivés
         run: python c3s_tendance.py
       - name: Garder le résultat
         if: always()
