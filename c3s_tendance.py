@@ -1,0 +1,229 @@
+"""
+Tendance 2 mois - Météo multi-modèles pour photographe - Gil Gautier ©2026 - www.gilgautier.com
+
+Prototype (27/11/2026, point [237] de la todoliste abonnement) : écarts à la normale de la température
+et de la pluie pour les mois qui viennent, d'après les prévisions saisonnières multi-modèles de
+Copernicus (C3S, jeu « seasonal-postprocessed-single-levels » : anomalies mensuelles déjà corrigées
+de leurs biais). Données sous licence CC BY 4.0 (usage commercial autorisé, citer la source).
+
+Ce programme tourne sur GitHub Actions (jamais sur le PC de Gil). La clé Copernicus est rangée par
+Gil dans le coffre du projet (secret CDSAPI_KEY) : elle n'apparaît ni dans le code ni dans le journal.
+
+Sortie : sortie/tendance-2mois.json (grille sur la France) et sortie/rapport.txt (résumé lisible).
+"""
+import calendar
+import datetime as dt
+import glob
+import json
+import os
+import sys
+import traceback
+import zipfile
+
+import numpy as np
+import xarray as xr
+import cdsapi
+
+JEU = "seasonal-postprocessed-single-levels"
+CENTRES = ["ecmwf", "meteo_france", "dwd", "cmcc", "ukmo", "ncep", "jma", "eccc"]
+NOMS = {"ecmwf": "ECMWF (européen)", "meteo_france": "Météo-France", "dwd": "DWD (allemand)",
+        "cmcc": "CMCC (italien)", "ukmo": "Met Office (britannique)", "ncep": "NCEP (américain)",
+        "jma": "JMA (japonais)", "eccc": "ECCC (canadien)"}
+ZONE = [51.5, -5.5, 41.0, 10.0]          # Nord, Ouest, Sud, Est : la France et ses abords
+VARIABLES = ["2m_temperature_anomaly", "total_precipitation_anomalous_rate_of_accumulation"]
+MOIS_ECHEANCE = ["1", "2", "3", "4"]     # 1 = mois de départ de la prévision
+POINTS = {"Dole": (47.09, 5.49)}         # points résumés dans le rapport (prototype)
+# systèmes à essayer si les contraintes du jeu de données sont illisibles (le plus récent d'abord)
+CANDIDATS = {"ecmwf": ["51"], "meteo_france": ["9", "8"], "dwd": ["22", "21"], "cmcc": ["4", "35"],
+             "ukmo": ["605", "604", "603", "602"], "ncep": ["2"], "jma": ["3"], "eccc": ["5", "4", "3", "2"]}
+SORTIE = "sortie"
+URL = os.environ.get("CDSAPI_URL", "https://cds.climate.copernicus.eu/api")
+
+
+def journal(*m):
+    print(*m, flush=True)
+
+
+def departs_possibles(aujourdhui):
+    """Mois de départ à essayer : le mois en cours (publié vers le 13), puis le précédent."""
+    a, m = aujourdhui.year, aujourdhui.month
+    pa, pm = (a, m - 1) if m > 1 else (a - 1, 12)
+    return [(a, m), (pa, pm)]
+
+
+def systemes_valides(centre, annee, mois):
+    """Valeurs de « system » acceptées pour ce centre et ce départ (la plus récente d'abord),
+    d'après les contraintes du jeu de données ; liste vide si rien n'est publié."""
+    try:
+        from ecmwf.datastores import Client
+        c = Client(url=URL, key=os.environ.get("CDSAPI_KEY"))
+        r = c.apply_constraints(JEU, {"originating_centre": centre, "year": str(annee),
+                                      "month": f"{mois:02d}", "product_type": "ensemble_mean"})
+        s = r.get("system", []) if isinstance(r, dict) else []
+        return sorted(s, key=lambda x: int(x) if str(x).isdigit() else 0, reverse=True)
+    except Exception as e:
+        journal(f"  contraintes illisibles pour {centre} {annee}-{mois:02d} : {e}")
+        return None   # None = on ne sait pas (on essaiera quand même) ; [] = rien de publié
+
+
+def telecharger(centre, systeme, annee, mois):
+    dossier = os.path.join(SORTIE, "brut", f"{centre}_{systeme}_{annee}{mois:02d}")
+    os.makedirs(dossier, exist_ok=True)
+    archive = os.path.join(dossier, "donnees.zip")
+    requete = {"originating_centre": centre, "system": str(systeme), "variable": VARIABLES,
+               "product_type": ["ensemble_mean"], "year": [str(annee)], "month": [f"{mois:02d}"],
+               "leadtime_month": MOIS_ECHEANCE, "data_format": "netcdf", "download_format": "zip",
+               "area": ZONE}
+    cdsapi.Client(url=URL, key=os.environ.get("CDSAPI_KEY"), quiet=True).retrieve(JEU, requete, archive)
+    if zipfile.is_zipfile(archive):
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(dossier)
+        fichiers = sorted(glob.glob(os.path.join(dossier, "*.nc")))
+    else:
+        nc = os.path.join(dossier, "donnees.nc")
+        os.replace(archive, nc)
+        fichiers = [nc]
+    if not fichiers:
+        raise RuntimeError("archive vide")
+    return fichiers
+
+
+def champ(ds, mots):
+    for v in ds.data_vars:
+        if any(m in v.lower() for m in mots):
+            return ds[v]
+    return None
+
+
+def dim_echeance(da):
+    for d in da.dims:
+        dl = d.lower()
+        if "forecastmonth" in dl or "leadtime" in dl or dl in ("step", "forecast_period"):
+            return d
+    return None
+
+
+def ramener(da):
+    """Garde (échéance, latitude, longitude) : moyenne sur toute autre dimension (départ, membre…)."""
+    lat = next(d for d in da.dims if d.lower().startswith("lat"))
+    lon = next(d for d in da.dims if d.lower().startswith("lon"))
+    ech = dim_echeance(da)
+    autres = [d for d in da.dims if d not in (lat, lon, ech)]
+    if autres:
+        da = da.mean(dim=autres, skipna=True)
+    if ech is None:
+        da = da.expand_dims("ech")
+        ech = "ech"
+    da = da.transpose(ech, lat, lon)
+    return da.rename({ech: "ech", lat: "lat", lon: "lon"}).sortby("lat").sortby("lon")
+
+
+def mois_suivant(annee, mois, k):
+    m = mois - 1 + k
+    return annee + m // 12, m % 12 + 1
+
+
+def principal():
+    os.makedirs(SORTIE, exist_ok=True)
+    if not os.environ.get("CDSAPI_KEY"):
+        journal("ERREUR : clé Copernicus absente (secret CDSAPI_KEY du projet).")
+        sys.exit(1)
+    aujourdhui = dt.date.today()
+    resultats = []   # [{centre, systeme, annee, mois, temp, pluie}] ; temp et pluie : DataArray (ech, lat, lon)
+    for centre in CENTRES:
+        fait = False
+        for annee, mois in departs_possibles(aujourdhui):
+            systemes = systemes_valides(centre, annee, mois)
+            if systemes == []:
+                journal(f"{centre} : rien de publié pour le départ {annee}-{mois:02d}")
+                continue
+            for s in (systemes if systemes is not None else CANDIDATS.get(centre, [])):
+                try:
+                    journal(f"{centre} système {s}, départ {annee}-{mois:02d} : téléchargement…")
+                    fichiers = telecharger(centre, s, annee, mois)
+                    ds = xr.merge([xr.open_dataset(f) for f in fichiers], compat="override")
+                    t, p = champ(ds, ["t2a", "2m_temperature", "t2m"]), champ(ds, ["tpara", "precip", "tp"])
+                    if t is None or p is None:
+                        raise RuntimeError(f"variables introuvables : {list(ds.data_vars)}")
+                    resultats.append({"centre": centre, "systeme": str(s), "annee": annee, "mois": mois,
+                                      "temp": ramener(t), "pluie": ramener(p)})
+                    journal(f"  ok : {list(ds.data_vars)}, dimensions {dict(ds.sizes)}")
+                    fait = True
+                    break
+                except Exception as e:
+                    journal(f"  échec : {e}")
+                    traceback.print_exc()
+            if fait:
+                break
+    if not resultats:
+        journal("ERREUR : aucun modèle n'a pu être lu.")
+        sys.exit(1)
+
+    # départ commun : le plus récent ; on ne garde que les modèles partis ce mois-là
+    depart = max((r["annee"], r["mois"]) for r in resultats)
+    garde = [r for r in resultats if (r["annee"], r["mois"]) == depart]
+    ref = garde[0]["temp"]
+    nb_ech = min(int(r["temp"].sizes["ech"]) for r in garde)
+    mois_lib = []
+    for k in range(nb_ech):
+        a, m = mois_suivant(depart[0], depart[1], k)
+        mois_lib.append(f"{a}-{m:02d}")
+
+    def aligner(da):
+        return da.isel(ech=slice(0, nb_ech)).sel(lat=ref["lat"], lon=ref["lon"], method="nearest") \
+                 .assign_coords(lat=ref["lat"], lon=ref["lon"])
+
+    T = np.stack([aligner(r["temp"]).values for r in garde])                 # °C (écart à la normale)
+    jours = np.array([calendar.monthrange(*map(int, x.split("-")))[1] for x in mois_lib])
+    P = np.stack([aligner(r["pluie"]).values for r in garde]) * 1000 * 86400 * jours[None, :, None, None]   # mm sur le mois
+    tm, pm = np.nanmean(T, axis=0), np.nanmean(P, axis=0)
+    accord_t = np.sum(np.sign(T) == np.sign(tm)[None], axis=0)               # modèles du même avis que la moyenne
+    accord_p = np.sum(np.sign(P) == np.sign(pm)[None], axis=0)
+
+    def arr(x, d=1):
+        return np.round(np.nan_to_num(x, nan=0.0), d).tolist()
+
+    lat, lon = ref["lat"].values, ref["lon"].values
+    points = {}
+    for nom, (la, lo) in POINTS.items():
+        i, j = int(np.abs(lat - la).argmin()), int(np.abs(lon - lo).argmin())
+        points[nom] = {"lat": float(lat[i]), "lon": float(lon[j]), "mois": [
+            {"mois": mois_lib[k], "temp": round(float(tm[k, i, j]), 1), "pluie_mm": round(float(pm[k, i, j])),
+             "accord_temp": int(accord_t[k, i, j]), "accord_pluie": int(accord_p[k, i, j]), "nb_modeles": len(garde),
+             "par_modele": {r["centre"]: {"temp": round(float(T[n, k, i, j]), 1), "pluie_mm": round(float(P[n, k, i, j]))}
+                            for n, r in enumerate(garde)}}
+            for k in range(nb_ech)]}
+
+    sortie = {
+        "source": "Copernicus Climate Change Service (C3S), prévisions saisonnières multi-modèles, écarts à la normale",
+        "licence": "CC BY 4.0 : contient des informations modifiées du Copernicus Climate Change Service",
+        "calcule_le": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
+        "depart": f"{depart[0]}-{depart[1]:02d}", "mois": mois_lib,
+        "modeles": [{"centre": r["centre"], "nom": NOMS.get(r["centre"], r["centre"]), "systeme": r["systeme"]} for r in garde],
+        "ecartes": [{"centre": r["centre"], "depart": f"{r['annee']}-{r['mois']:02d}"} for r in resultats
+                    if all(r is not g for g in garde)],
+        "unites": {"temp": "°C d'écart à la normale (moyenne des modèles)", "pluie": "mm d'écart sur le mois",
+                   "accord": "nombre de modèles du même avis que la moyenne"},
+        "grille": {"lat": arr(lat, 2), "lon": arr(lon, 2)},
+        "temp": arr(tm, 1), "pluie": arr(pm, 0), "accord_temp": accord_t.tolist(), "accord_pluie": accord_p.tolist(),
+        "points": points,
+    }
+    with open(os.path.join(SORTIE, "tendance-2mois.json"), "w", encoding="utf-8") as f:
+        json.dump(sortie, f, ensure_ascii=False, separators=(",", ":"))
+
+    lignes = [f"Tendance Copernicus, départ {sortie['depart']}, {len(garde)} modèles : "
+              + ", ".join(m["nom"] for m in sortie["modeles"])]
+    for nom, pt in points.items():
+        lignes.append(f"\n{nom} (point de grille {pt['lat']}, {pt['lon']}) :")
+        for x in pt["mois"]:
+            lignes.append(f"  {x['mois']} : température {x['temp']:+.1f} °C ({x['accord_temp']}/{x['nb_modeles']} modèles d'accord), "
+                          f"pluie {x['pluie_mm']:+d} mm ({x['accord_pluie']}/{x['nb_modeles']})")
+            lignes.append("     " + " · ".join(f"{c} {v['temp']:+.1f} °C {v['pluie_mm']:+d} mm" for c, v in x["par_modele"].items()))
+    rapport = "\n".join(lignes)
+    with open(os.path.join(SORTIE, "rapport.txt"), "w", encoding="utf-8") as f:
+        f.write(rapport + "\n")
+    journal("\n" + rapport)
+
+
+if __name__ == "__main__":
+    principal()
