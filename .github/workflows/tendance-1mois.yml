@@ -1,0 +1,33 @@
+# Tendance 1 mois (CFSv2, NOAA CPC) - prototype du 28/11/2026, lancé à la main (onglet « Actions »).
+# La programmation quotidienne (vers 12h UTC, après la publication du NOAA vers 10h) sera ajoutée une fois le prototype validé par Gil.
+name: Tendance 1 mois (CFSv2)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  calcul:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer les bibliothèques
+        run: pip install numpy netCDF4
+      - name: Calculer la tendance
+        run: python cfs_tendance.py
+      - name: Garder le résultat
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tendance-1mois
+          path: |
+            sortie/tendance-1mois.json
+            sortie/rapport-1mois.txt
+          if-no-files-found: warn
+          retention-days: 30
