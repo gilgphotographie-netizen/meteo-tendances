@@ -1,0 +1,35 @@
+# Normales 1991-2020 (ERA5, Copernicus) - à lancer une seule fois à la main (onglet « Actions »), 28/11/2026.
+name: Normales ERA5 (une fois)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  calcul:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer les bibliothèques
+        run: pip install -r requirements.txt
+      - name: Calculer les normales
+        env:
+          CDSAPI_URL: https://cds.climate.copernicus.eu/api
+          CDSAPI_KEY: ${{ secrets.CDSAPI_KEY }}
+        run: python era5_normales.py
+      - name: Garder le résultat
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: normales-era5
+          path: |
+            sortie/normales-era5.json
+            sortie/rapport-normales.txt
+          if-no-files-found: warn
+          retention-days: 90
