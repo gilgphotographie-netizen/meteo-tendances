@@ -7,7 +7,8 @@ Calcul des tendances météo (écarts à la normale de la température et de la 
 - **Tendance 1 mois** : `cfs_tendance.py`, modèle américain CFSv2 (NOAA CPC), écarts hebdomadaires, moyenne de 16 scénarios. Domaine public.
 - **Tendance 4 mois** : `c3s_tendance.py`, prévisions saisonnières multi-modèles de Copernicus (C3S), écarts mensuels déjà corrigés des biais. Licence CC BY 4.0.
 - **Normales 1991-2020** : `era5_normales.py`, réanalyse ERA5 de Copernicus (C3S), calculées une fois. Licence CC BY 4.0.
+- **Neige au sol** : `neige_fr.py`, chaque jour, hauteur de neige totale mesurée par les postes de Météo-France des massifs (Alpes, Jura, Vosges, Pyrénées, Massif Central, Corse), données climatologiques de base horaires. Licence Ouverte 2.0.
 
 La clé Copernicus est rangée dans les secrets du projet (`CDSAPI_KEY`) : elle n'est jamais écrite dans le code ni dans le journal.
 
-Sources à citer : « Contient des informations modifiées du Copernicus Climate Change Service (C3S) » ; « NOAA Climate Prediction Center, CFSv2 ».
+Sources à citer : « Contient des informations modifiées du Copernicus Climate Change Service (C3S) » ; « NOAA Climate Prediction Center, CFSv2 » ; « Météo-France, données climatologiques de base (Licence Ouverte 2.0) ».

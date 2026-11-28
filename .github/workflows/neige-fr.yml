@@ -1,0 +1,49 @@
+# Neige au sol des postes de Météo-France (point [242], Gil, 28/11/2026). Chaque jour vers 5h30 UTC (Météo-France met ses fichiers
+# à jour vers 4h45 UTC) puis vers 12h30 UTC (au cas où la mise à jour du matin serait en retard), ou à la main (onglet « Actions »).
+# Le résultat est déposé dans donnees/neige-fr.json (lu par la page météo, ligne « Neige au sol »).
+name: Neige au sol (postes Météo-France)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "31 5 * * *"
+    - cron: "37 12 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: depot-donnees
+  cancel-in-progress: false
+
+jobs:
+  calcul:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Lire les postes de neige
+        run: python neige_fr.py
+      - name: Déposer le résultat dans donnees/
+        run: |
+          mkdir -p donnees
+          cp sortie/neige-fr.json donnees/neige-fr.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add donnees/neige-fr.json
+          if git diff --cached --quiet; then echo "rien de nouveau"; exit 0; fi
+          git commit -m "Neige au sol (Météo-France) du $(date -u +%Y-%m-%d)"
+          git pull --rebase -q && git push -q
+      - name: Garder le rapport
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: neige-fr
+          path: |
+            sortie/neige-fr.json
+            sortie/rapport-neige.txt
+          if-no-files-found: warn
+          retention-days: 30
