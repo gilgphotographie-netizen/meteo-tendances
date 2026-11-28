@@ -1,14 +1,13 @@
-# Météo multi-modèles pour photographe - tendances à 1 et 2 mois
+# Météo multi-modèles pour photographe - tendances à 1 et 4 mois
 
 Gil Gautier ©2026 - tous droits réservés - www.gilgautier.com
 
-Projet privé. Prototype du 27/11/2026 (point [237] de la todoliste abonnement) : produire nous-mêmes les tendances à 1 et 2 mois, sans la formule Professionnelle d'Open-Meteo.
+Calcul des tendances météo (écarts à la normale de la température et de la pluie) affichées par l'outil « Météo multi-modèles pour photographe ». Les programmes tournent sur GitHub Actions.
 
-- **Tendance 2 mois** : `c3s_tendance.py`, prévisions saisonnières multi-modèles de Copernicus (C3S), écarts à la normale de la température et de la pluie, déjà corrigés des biais. Licence CC BY 4.0 (usage commercial autorisé en citant la source).
-- **Tendance 1 mois** : à venir (modèle américain CFSv2, domaine public).
+- **Tendance 1 mois** : `cfs_tendance.py`, modèle américain CFSv2 (NOAA CPC), écarts hebdomadaires, moyenne de 16 scénarios. Domaine public.
+- **Tendance 4 mois** : `c3s_tendance.py`, prévisions saisonnières multi-modèles de Copernicus (C3S), écarts mensuels déjà corrigés des biais. Licence CC BY 4.0.
+- **Normales 1991-2020** : `era5_normales.py`, réanalyse ERA5 de Copernicus (C3S), calculées une fois. Licence CC BY 4.0.
 
-Le programme tourne sur GitHub Actions, jamais sur le PC de Gil. Lancement : onglet « Actions », « Tendance 2 mois (Copernicus) », bouton « Run workflow ». Résultat : fichier `tendance-2mois` à télécharger en bas de la page de l'exécution.
+La clé Copernicus est rangée dans les secrets du projet (`CDSAPI_KEY`) : elle n'est jamais écrite dans le code ni dans le journal.
 
-La clé Copernicus est rangée par Gil dans le coffre du projet (Settings › Secrets and variables › Actions, secret `CDSAPI_KEY`). Elle n'est jamais écrite dans le code ni dans le journal.
-
-Source à citer : « Contient des informations modifiées du Copernicus Climate Change Service (C3S) ».
+Sources à citer : « Contient des informations modifiées du Copernicus Climate Change Service (C3S) » ; « NOAA Climate Prediction Center, CFSv2 ».
