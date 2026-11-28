@@ -23,7 +23,7 @@ DEPARTEMENTS = ['73', '74', '38', '05', '04', '06', '26',
                 '25', '39', '01', '88', '68', '90',
                 '09', '31', '64', '65', '66', '11',
                 '15', '63', '43', '48',
-                '2A', '2B']
+                '20']   # Corse : un seul fichier « 20 » chez Météo-France (pas 2A / 2B)
 BASE = 'https://meteofrance.s3.sbg.io.cloud.ovh.net/data/synchro_ftp/BASE/HOR/'
 AGE_MAX_H = 72          # un poste dont la dernière mesure de neige a plus de 3 jours est ignoré
 SORTIE = 'sortie/neige-fr.json'
