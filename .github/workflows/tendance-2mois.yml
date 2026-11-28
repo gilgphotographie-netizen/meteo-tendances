@@ -1,6 +1,6 @@
-# Tendance 2 mois (Copernicus) - prototype du 27/11/2026, lancé à la main (onglet « Actions »).
-# La programmation mensuelle (le 14 de chaque mois, après la publication du 13) sera ajoutée une fois le prototype validé par Gil.
-name: Tendance 2 mois (Copernicus)
+# Tendance 4 mois (Copernicus C3S, ancien « 2 mois »). Le 14 de chaque mois à 6h UTC (Copernicus publie le 13 vers midi),
+# ou à la main (onglet « Actions »). Le résultat est déposé dans donnees/tendance-4mois.json (lu par la page). Gil, 28/11/2026.
+name: Tendance 4 mois (Copernicus)
 
 on:
   workflow_dispatch:
@@ -8,9 +8,15 @@ on:
       delai:
         description: "Minutes d'attente maximale des modèles (40 par défaut ; 3 pour un essai de diagnostic)"
         default: "40"
+  schedule:
+    - cron: "17 6 14 * *"
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: depot-donnees
+  cancel-in-progress: false
 
 jobs:
   calcul:
@@ -29,6 +35,16 @@ jobs:
           CDSAPI_KEY: ${{ secrets.CDSAPI_KEY }}
           DELAI_MINUTES: ${{ inputs.delai || '40' }}   # demandes envoyées ensemble ; au-delà, on calcule avec les modèles arrivés
         run: python c3s_tendance.py
+      - name: Déposer le résultat dans donnees/
+        run: |
+          mkdir -p donnees
+          cp sortie/tendance-2mois.json donnees/tendance-4mois.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add donnees/tendance-4mois.json
+          if git diff --cached --quiet; then echo "rien de nouveau"; exit 0; fi
+          git commit -m "Tendance 4 mois du $(date -u +%Y-%m-%d)"
+          git pull --rebase -q && git push -q
       - name: Garder le résultat
         if: always()
         uses: actions/upload-artifact@v4
