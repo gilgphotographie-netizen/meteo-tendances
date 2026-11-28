@@ -5,12 +5,12 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   calcul:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 330   # la file de Copernicus peut être longue (1h30 dépassée la nuit du 27 au 28/11)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,6 +23,16 @@ jobs:
           CDSAPI_URL: https://cds.climate.copernicus.eu/api
           CDSAPI_KEY: ${{ secrets.CDSAPI_KEY }}
         run: python era5_normales.py
+      - name: Déposer le résultat dans donnees/
+        run: |
+          mkdir -p donnees
+          cp sortie/normales-era5.json donnees/normales-era5.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add donnees/normales-era5.json
+          if git diff --cached --quiet; then echo "rien de nouveau"; exit 0; fi
+          git commit -m "Normales ERA5 1991-2020"
+          git pull --rebase -q && git push -q
       - name: Garder le résultat
         if: always()
         uses: actions/upload-artifact@v4
