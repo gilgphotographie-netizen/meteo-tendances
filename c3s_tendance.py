@@ -290,6 +290,8 @@ def principal():
                    "accord": "nombre de modèles du même avis que la moyenne"},
         "grille": {"lat": arr(lat, 2), "lon": arr(lon, 2)},
         "temp": arr(tm, 1), "pluie": arr(pm, 0), "accord_temp": accord_t.tolist(), "accord_pluie": accord_p.tolist(),
+        # 28/11/2026 : grilles modèle par modèle (même ordre que « modeles »), pour les ronds de chaque modèle sur la page
+        "modeles_temp": arr(T, 1), "modeles_pluie": arr(P, 0),
         "points": points,
     }
     with open(os.path.join(SORTIE, "tendance-2mois.json"), "w", encoding="utf-8") as f:
