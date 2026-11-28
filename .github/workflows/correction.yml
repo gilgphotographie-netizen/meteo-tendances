@@ -1,0 +1,38 @@
+# Fiabiliser le consensus, étape A ([238], 28/11/2026) : chaque jour vers 10h45 (heure de Paris en hiver), après le suivi de
+# fiabilité de 10h qui ajoute les mesures de la veille ; ou à la main. MESURE seulement : rien n'est appliqué aux prévisions.
+name: Fiabiliser le consensus (mesure)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "43 9 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: depot-donnees
+  cancel-in-progress: false
+
+jobs:
+  calcul:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Mesurer les corrections
+        run: python correction.py
+      - name: Déposer le résultat dans donnees/
+        run: |
+          mkdir -p donnees
+          cp sortie/correction.json donnees/correction.json
+          cp sortie/correction-bilan.md donnees/correction-bilan.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add donnees/correction.json donnees/correction-bilan.md
+          if git diff --cached --quiet; then echo "rien de nouveau"; exit 0; fi
+          git commit -m "Fiabilisation : bilan du $(date -u +%Y-%m-%d)"
+          git pull --rebase -q && git push -q
