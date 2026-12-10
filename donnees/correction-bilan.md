@@ -1,4 +1,4 @@
-# Fiabiliser le consensus : bilan du 08/12/2026 (étape A, mesure seulement)
+# Fiabiliser le consensus : bilan du 10/12/2026 (étape A, mesure seulement)
 
 27 jours mesurés (2026-11-11 au 2026-12-07), 14 derniers jours rejoués avec seulement ce qui était connu la veille. Apprentissage sur 30 jours glissants. Erreur moyenne en °C (plus petit = mieux).
 
