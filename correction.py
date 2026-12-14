@@ -1,4 +1,5 @@
-# Fiabiliser le consensus, étape A (28/11/2026, point [238], Gil Gautier) : MESURE seulement, rien n'est appliqué aux prévisions.
+# Fiabiliser le consensus, étape A (28/11/2026, point [238], Gil Gautier) : mesure ; depuis le 14/12/2026 (page 4.2), « biais_global » et
+# « poids » servent à corriger les températures de la page (méthode « corrigée et pondérée », toutes stations confondues).
 # Chaque nuit : lit les archives du suivi de fiabilité (prévisions des 6 modèles et du consensus, mesures des stations officielles)
 # par le script « Météo multi-modèle », calcule sur 30 jours glissants le biais de chaque modèle (par station et échéance) et un poids
 # de performance, puis rejoue les 14 derniers jours en n'utilisant que ce qui était connu la veille de chaque prévision.
@@ -71,13 +72,15 @@ def principal():
     def apprendre(avant):
         """biais (par source, station, échéance, variable) et poids (par source, échéance, variable) sur les FENETRE jours avant « avant »."""
         debut = (jour(avant) - dt.timedelta(days=FENETRE)).isoformat()
-        err, errg = {}, {}
+        err, errg, errb = {}, {}, {}
         for s, st, e, d, em, v, f, m in paires:
             if s not in MODELES or not (debut <= d < avant) or v == "pluie":
                 continue
             err.setdefault((s, st, e, v), []).append(f - m)
             errg.setdefault((s, e, v), []).append(abs(f - m))
+            errb.setdefault((s, e, v), []).append(f - m)
         biais = {k: moy(l) * len(l) / (len(l) + ATTENUATION) for k, l in err.items()}
+        apprendre.biais_global = {k: moy(l) * len(l) / (len(l) + ATTENUATION) for k, l in errb.items()}
         poids = {}
         for (s, e, v), l in errg.items():
             poids[(s, e, v)] = 1 / max(0.3, moy(l)) ** 2
@@ -138,11 +141,14 @@ def principal():
                          ((e, pluie[(var, e)]) for e in ("1", "2", "3"))} for var in ("consensus", "vote_pondere")}
     sortie = {
         "calcule": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
-        "etape": "A : mesure seulement, rien n'est appliqué aux prévisions",
+        "etape": "A : mesure ; biais_global et poids appliqués aux températures de la page depuis la 4.2 (14/12/2026)",
         "jours_mesures": len(dates), "periode": [dates[0], dates[-1]], "jours_rejoues": test,
         "fenetre_jours": FENETRE, "attenuation": ATTENUATION,
         "bilan": bilan, "bilan_pluie": bilan_pluie,
         "poids": {f"{s}|{e}|{v}": round(w, 3) for (s, e, v), w in poids_j.items()},
+        # 14/12/2026 (version 4.2 de la page, bilan n° 3, point 4) : erreur moyenne de chaque modèle, toutes stations confondues, lue par la
+        # page pour corriger n'importe quel lieu (rejoué : maximales J+1 1,48 -> 1,46 °C, minimales 1,50 -> 1,46 °C)
+        "biais_global": {f"{s}|{e}|{v}": round(b, 2) for (s, e, v), b in apprendre.biais_global.items()},
         "corrections": {f"{s}|{st}|{e}|{v}": round(b, 2) for (s, st, e, v), b in biais_j.items() if abs(b) >= 0.05},
     }
     os.makedirs(SORTIE, exist_ok=True)
