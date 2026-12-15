@@ -1,0 +1,39 @@
+# Tendance des jours 15 à 21 : fiabilisation (15/12/2026, Gil) : chaque jour vers 10h55 (heure de Paris en hiver), après le suivi de
+# fiabilité de 10h (mesures de la veille) et la correction du consensus de 10h43 ; ou à la main.
+# Mesure les sources (GEFS, GEM, CFSv2, ensemble décalé), apprend biais et poids ; la page les applique quand « actif » est vrai.
+name: Tendance 15 à 21 jours (fiabilisation)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "55 9 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: depot-donnees
+  cancel-in-progress: false
+
+jobs:
+  calcul:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Mesurer et apprendre
+        run: python t21_correction.py
+      - name: Déposer le résultat dans donnees/
+        run: |
+          mkdir -p donnees
+          cp sortie/correction-t21.json donnees/correction-t21.json
+          cp sortie/correction-t21-bilan.md donnees/correction-t21-bilan.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add donnees/correction-t21.json donnees/correction-t21-bilan.md
+          if git diff --cached --quiet; then echo "rien de nouveau"; exit 0; fi
+          git commit -m "Tendance 15 à 21 jours : bilan du $(date -u +%Y-%m-%d)"
+          git pull --rebase -q && git push -q
