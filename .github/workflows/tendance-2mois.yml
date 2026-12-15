@@ -33,7 +33,7 @@ jobs:
         env:
           CDSAPI_URL: https://cds.climate.copernicus.eu/api
           CDSAPI_KEY: ${{ secrets.CDSAPI_KEY }}
-          DELAI_MINUTES: ${{ inputs.delai || '40' }}   # demandes envoyées ensemble ; au-delà, on calcule avec les modèles arrivés
+          DELAI_MINUTES: ${{ inputs.delai || '40' }}   # demandes envoyées 2 par 2 (15/12/2026, [341]) ; au-delà, on calcule avec les modèles arrivés
         run: python c3s_tendance.py
       - name: Déposer le résultat dans donnees/
         run: |

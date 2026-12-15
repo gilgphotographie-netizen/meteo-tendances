@@ -126,28 +126,49 @@ def choisir(centre, aujourdhui):
     return None
 
 
+FILE_PLEINE = "maximum number queued"   # refus de Copernicus quand trop de demandes attendent pour ce jeu
+EN_MEME_TEMPS = int(os.environ.get("EN_MEME_TEMPS", "2"))   # demandes en cours à la fois
+ESSAIS_MAX = 4                            # envois au plus pour un centre refusé pour « file pleine »
+
+
 def en_parallele(aujourdhui, delai_s):
     """27/11/2026 : la 1re exécution attendait chaque centre l'un après l'autre (le DWD est resté 80 min dans la
-    file de Copernicus). Toutes les demandes partent maintenant ensemble ; on calcule avec celles arrivées avant
-    le délai, les autres sont annulées."""
+    file de Copernicus) ; les 8 demandes partaient donc ensemble.
+    15/12/2026 (point [341], Gil : « Oui, corrige ») : Copernicus refuse maintenant les envois groupés (7 refus sur 8,
+    « Maximum number queued requests for this dataset has been reached. Please configure your scripts to request
+    data sequentially ») : au plus EN_MEME_TEMPS demandes en cours ; dès qu'une se termine, la suivante part ; une
+    demande refusée pour « file pleine » est remise en fin de liste (ESSAIS_MAX envois au plus). On calcule avec les
+    modèles arrivés avant le délai ; les autres sont annulés."""
     from ecmwf.datastores import Client
     c = Client(url=URL, key=os.environ.get("CDSAPI_KEY"))
-    attente = {}
+    file = []                                   # [(centre, s, a, m, essais)] pas encore envoyés
     for centre in CENTRES:
         ch = choisir(centre, aujourdhui)
-        if not ch:
-            continue
-        s, a, m = ch
-        try:
-            attente[centre] = (c.submit(JEU, requete(centre, s, a, m)), s, a, m)
-            journal(f"{centre} système {s}, départ {a}-{m:02d} : demande envoyée")
-        except Exception as e:
-            journal(f"{centre} : envoi refusé ({e})")
-    resultats, fin = [], time.time() + delai_s
-    while attente and time.time() < fin:
+        if ch:
+            file.append((centre, *ch, 0))
+    attente, resultats, fin = {}, [], time.time() + delai_s
+
+    def remettre(centre, s, a, m, essais, raison):
+        if essais < ESSAIS_MAX:
+            file.append((centre, s, a, m, essais))
+            journal(f"  {centre} : file de Copernicus pleine, renvoi plus tard ({essais}/{ESSAIS_MAX})")
+        else:
+            journal(f"  {centre} : abandonné après {essais} refus ({raison[:200]})")
+
+    while (file or attente) and time.time() < fin:
+        while file and len(attente) < EN_MEME_TEMPS:
+            centre, s, a, m, essais = file.pop(0)
+            try:
+                attente[centre] = (c.submit(JEU, requete(centre, s, a, m)), s, a, m, essais + 1)
+                journal(f"{centre} système {s}, départ {a}-{m:02d} : demande envoyée (envoi n° {essais + 1})")
+            except Exception as e:
+                if FILE_PLEINE in str(e).lower():
+                    remettre(centre, s, a, m, essais + 1, str(e))
+                    break                       # file pleine : on attend qu'une demande en cours se termine
+                journal(f"{centre} : envoi refusé ({e})")
         time.sleep(20)
         for centre in list(attente):
-            r, s, a, m = attente[centre]
+            r, s, a, m, essais = attente[centre]
             try:
                 etat = str(r.status).lower()
             except Exception as e:
@@ -163,24 +184,31 @@ def en_parallele(aujourdhui, delai_s):
                     traceback.print_exc()
                 del attente[centre]
             elif "fail" in etat or "reject" in etat or "dismiss" in etat:
-                journal(f"  {centre} : demande refusée par Copernicus ({etat}) - requête : {requete(centre, s, a, m)}")
+                raison = ""
                 try:
                     r.get_results()
                 except Exception as e:
-                    journal(f"  {centre} : raison donnée par Copernicus : {str(e)[:1500]}")
+                    raison = str(e)
+                del attente[centre]
+                if FILE_PLEINE in raison.lower():
+                    remettre(centre, s, a, m, essais, raison)
+                    continue
+                journal(f"  {centre} : demande refusée par Copernicus ({etat}) - requête : {requete(centre, s, a, m)}")
+                journal(f"  {centre} : raison donnée par Copernicus : {raison[:1500]}")
                 try:
                     journal(f"  {centre} : réponse brute : {str(r.json)[:1500]}")
                 except Exception as e:
                     journal(f"  {centre} : réponse brute illisible ({e})")
-                del attente[centre]
-        journal(f"  … {len(resultats)} modèle(s) reçu(s), {len(attente)} en attente "
-                f"({', '.join(attente) or 'aucun'}), {max(0, int(fin - time.time()))} s restantes")
+        journal(f"  … {len(resultats)} modèle(s) reçu(s), {len(attente)} en cours "
+                f"({', '.join(attente) or 'aucun'}), {len(file)} à envoyer, {max(0, int(fin - time.time()))} s restantes")
     for centre, (r, *_x) in attente.items():
         journal(f"{centre} : trop lent, abandonné pour cette fois")
         try:
             r.delete()
         except Exception:
             pass
+    for centre, *_x in file:
+        journal(f"{centre} : pas envoyé faute de temps")
     return resultats
 
 
