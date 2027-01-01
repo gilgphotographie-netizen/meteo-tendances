@@ -1,8 +1,8 @@
 {
- "maj": "2026-12-31T17:34Z",
+ "maj": "2027-01-01T17:47Z",
  "depuis": "2026-12-15",
- "jours_mesures": 2,
- "paires": 14,
+ "jours_mesures": 3,
+ "paires": 39,
  "actif": false,
  "biais": {
   "gefs": 0.0,
@@ -24,8 +24,8 @@
  },
  "pluie": {
   "actif": false,
-  "c": 0.214,
-  "k": 0.06
+  "c": 0.615,
+  "k": 0.938
  },
  "note": "Tendance des jours 15 à 21 : biais (°C) et poids des sources GEFS, GEM, CFSv2, ensemble décalé, recalage de la probabilité de pluie. Réglages de départ tant que actif = false."
 }
